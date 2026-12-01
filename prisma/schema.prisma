@@ -1,0 +1,381 @@
+// Prisma schema for Attaché — Student Attachment & Internship Platform
+// Docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserRole {
+  STUDENT
+  INSTITUTION
+  COMPANY
+}
+
+enum InstitutionType {
+  UNIVERSITY
+  TVET
+  COLLEGE
+}
+
+enum CourseLevel {
+  CERTIFICATE
+  DIPLOMA
+  DEGREE
+  POSTGRADUATE
+}
+
+enum PostingType {
+  ATTACHMENT
+  INTERNSHIP
+}
+
+enum PostingStatus {
+  OPEN
+  CLOSED
+}
+
+enum ApplicationStatus {
+  APPLIED
+  SHORTLISTED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum PlacementStatus {
+  ACTIVE
+  COMPLETED
+  TERMINATED
+}
+
+enum LogbookApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AssessorType {
+  ACADEMIC
+  INDUSTRY
+}
+
+enum PartnershipStatus {
+  PROPOSED
+  ACTIVE
+  ENDED
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+// A User is an authentication identity. STUDENT users own a StudentProfile.
+// INSTITUTION/COMPANY users are staff accounts attached to an Institution or
+// Company org record (institutionId/companyId), so an org can have more than
+// one staff login (e.g. multiple people who can act as supervisors).
+model User {
+  id             String   @id @default(uuid())
+  email          String   @unique
+  passwordHash   String
+  sessionVersion Int      @default(0)
+  role           UserRole
+  domainVerified Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  studentProfile StudentProfile?
+
+  institutionId String?
+  institution   Institution? @relation("InstitutionStaff", fields: [institutionId], references: [id])
+
+  companyId String?
+  company   Company? @relation("CompanyStaff", fields: [companyId], references: [id])
+
+  academicSupervisorPlacements Placement[] @relation("AcademicSupervisor")
+  industrySupervisorPlacements Placement[] @relation("IndustrySupervisor")
+  logbookSignatures             LogbookEntry[] @relation("LogbookSigner")
+  attachmentAssessments AttachmentAssessment[] @relation("AttachmentAssessor")
+
+  @@index([institutionId])
+  @@index([companyId])
+}
+
+model StudentProfile {
+  id            String      @id @default(uuid())
+  userId        String      @unique
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName      String
+  institutionId String
+  institution   Institution @relation(fields: [institutionId], references: [id])
+  courseId      String
+  course        Course      @relation(fields: [courseId], references: [id])
+  yearOfStudy   Int
+  county        String
+  skills        String[]
+  bio           String?
+  cvFileUrl     String?
+  phone         String?
+  createdAt     DateTime    @default(now())
+
+  applications Application[]
+  placements   Placement[]
+  reviews      Review[]
+
+  @@index([institutionId])
+  @@index([courseId])
+}
+
+model SecurityRateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
+// ---------------------------------------------------------------------------
+// Organizations
+// ---------------------------------------------------------------------------
+
+model Institution {
+  id                String          @id @default(uuid())
+  name              String
+  type              InstitutionType
+  verified          Boolean         @default(false)
+  county            String
+  contactPersonName String
+  contactEmail      String
+  // Recognized email domains for auto-linking students at registration,
+  // e.g. ["students.jkuat.ac.ke", "jkuat.ac.ke"]. Matching is case-insensitive
+  // and only assists onboarding/trust — never used for authorization.
+  emailDomains      String[]
+  createdAt         DateTime        @default(now())
+
+  staff        User[]           @relation("InstitutionStaff")
+  students     StudentProfile[]
+  courses      Course[]
+  placements   Placement[]
+  partnerships Partnership[]
+}
+
+model Company {
+  id                String   @id @default(uuid())
+  name              String
+  industry          String
+  description       String
+  verified          Boolean  @default(false)
+  county            String
+  contactPersonName String
+  contactEmail      String
+  // Corporate domain used to recognize employer emails, e.g. "safaricom.co.ke".
+  // Matching is case-insensitive and only assists onboarding/trust.
+  emailDomain       String?  @unique
+  createdAt         DateTime @default(now())
+
+  staff        User[]        @relation("CompanyStaff")
+  postings     Posting[]
+  placements   Placement[]
+  partnerships Partnership[]
+  reviews      Review[]
+}
+
+model Course {
+  id    String      @id @default(uuid())
+  name  String
+  level CourseLevel
+
+  // Nullable: null means a shared/global course available to all institutions.
+  // A non-null value scopes the course to one institution's own catalogue.
+  institutionId String?
+  institution   Institution? @relation(fields: [institutionId], references: [id])
+
+  students StudentProfile[]
+
+  @@index([institutionId])
+}
+
+// ---------------------------------------------------------------------------
+// Postings & applications
+// ---------------------------------------------------------------------------
+
+model Posting {
+  id                  String        @id @default(uuid())
+  companyId           String
+  company             Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title               String
+  description         String
+  type                PostingType
+  county              String
+  durationWeeks       Int
+  stipend             Int? // KES per month, null if unpaid/unspecified
+  slots               Int
+  relevantFields      String[]
+  applicationDeadline DateTime
+  status              PostingStatus @default(OPEN)
+  createdAt           DateTime      @default(now())
+
+  applications Application[]
+  placements   Placement[]
+
+  @@index([companyId])
+  @@index([status])
+}
+
+model Application {
+  id        String            @id @default(uuid())
+  studentId String
+  student   StudentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  postingId String
+  posting   Posting           @relation(fields: [postingId], references: [id], onDelete: Cascade)
+  status    ApplicationStatus @default(APPLIED)
+  appliedAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@unique([studentId, postingId])
+  @@index([postingId])
+}
+
+// ---------------------------------------------------------------------------
+// Placements, logbook, assessments
+// ---------------------------------------------------------------------------
+
+model Placement {
+  id            String          @id @default(uuid())
+  studentId     String
+  student       StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  companyId     String
+  company       Company         @relation(fields: [companyId], references: [id])
+  postingId     String
+  posting       Posting         @relation(fields: [postingId], references: [id])
+  institutionId String
+  institution   Institution     @relation(fields: [institutionId], references: [id])
+  startDate     DateTime
+  endDate       DateTime?
+  status        PlacementStatus @default(ACTIVE)
+
+  academicSupervisorId String?
+  academicSupervisor   User?   @relation("AcademicSupervisor", fields: [academicSupervisorId], references: [id])
+
+  industrySupervisorId String?
+  industrySupervisor   User?   @relation("IndustrySupervisor", fields: [industrySupervisorId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  logbookEntries LogbookEntry[]
+  assessments    Assessment[]
+  attachmentAssessments AttachmentAssessment[]
+
+  @@index([studentId])
+  @@index([companyId])
+  @@index([institutionId])
+}
+
+model LogbookEntry {
+  id                String                @id @default(uuid())
+  placementId       String
+  placement         Placement             @relation(fields: [placementId], references: [id], onDelete: Cascade)
+  weekNumber        Int
+  dateFrom          DateTime
+  dateTo            DateTime
+  activities        String
+  hours             Int
+  approvalStatus    LogbookApprovalStatus @default(PENDING)
+  supervisorComment String?
+  createdAt         DateTime              @default(now())
+  dailyEntries      Json?
+  isSubmitted       Boolean               @default(true)
+  submittedAt       DateTime?
+  revision          Int                   @default(0)
+  signedAt          DateTime?
+  signatureUserId   String?
+  signatureUser     User?                 @relation("LogbookSigner", fields: [signatureUserId], references: [id], onDelete: SetNull)
+  signatureName     String?
+  signatureEmail    String?
+  signatureImage    String?
+  behaviourRating   Int?
+  behaviourComment  String?
+  contentHash       String?
+  updatedAt         DateTime              @default(now()) @updatedAt
+
+  @@unique([placementId, weekNumber])
+  @@index([placementId])
+}
+
+model Assessment {
+  id           String       @id @default(uuid())
+  placementId  String
+  placement    Placement    @relation(fields: [placementId], references: [id], onDelete: Cascade)
+  assessorType AssessorType
+  // JSON map of criterion name -> score, e.g. {"punctuality": 8, "technicalSkill": 9}
+  rubricScores Json
+  totalScore   Float
+  comments     String?
+  submittedAt  DateTime     @default(now())
+
+  @@unique([placementId, assessorType])
+}
+
+// ---------------------------------------------------------------------------
+// Partnerships & reviews
+// ---------------------------------------------------------------------------
+
+model Partnership {
+  id            String            @id @default(uuid())
+  institutionId String
+  institution   Institution       @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  companyId     String
+  company       Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  status        PartnershipStatus @default(PROPOSED)
+  startDate     DateTime
+  endDate       DateTime?
+  slotsOffered  Int
+  contactPerson String
+  createdAt     DateTime          @default(now())
+
+  @@index([institutionId])
+  @@index([companyId])
+}
+
+model Review {
+  id        String         @id @default(uuid())
+  studentId String
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  companyId String
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String?
+  createdAt DateTime       @default(now())
+
+  @@unique([studentId, companyId])
+  @@index([companyId])
+}
+
+model AttachmentAssessment {
+  id             String       @id @default(uuid())
+  placementId    String
+  placement      Placement    @relation(fields: [placementId], references: [id], onDelete: Cascade)
+  assessorType   AssessorType
+  rubricScores   Json
+  totalScore     Int
+  observations   String?
+  comments       String
+  assessedOn     DateTime?
+  assessorName   String
+  assessorEmail  String
+  submittedById  String?
+  submittedBy    User?        @relation("AttachmentAssessor", fields: [submittedById], references: [id], onDelete: SetNull)
+  revision       Int          @default(0)
+  submittedAt    DateTime     @default(now())
+  updatedAt      DateTime     @default(now()) @updatedAt
+
+  @@unique([placementId, assessorType])
+  @@index([submittedById])
+}

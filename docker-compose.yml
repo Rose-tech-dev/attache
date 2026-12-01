@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: attache-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: attache
+      POSTGRES_PASSWORD: attache_dev_password
+      POSTGRES_DB: attache
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - attache_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attache -d attache"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  attache_postgres_data:
