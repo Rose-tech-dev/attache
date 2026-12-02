@@ -13,3 +13,6 @@
 [context.production.environment]
   UPLOAD_STORAGE = "netlify"
   MAX_UPLOAD_SIZE_MB = "4"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
