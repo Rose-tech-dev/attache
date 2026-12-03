@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { loginSchema } from "@/lib/validation/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { sessionAuthConfig } from "@/lib/auth-session";
+import { isSessionCurrent } from "@/lib/session-security";
 
 class TooManyAttemptsError extends CredentialsSignin {
   code = "too_many_attempts";
@@ -49,4 +50,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       },
     }),
   ],
+  callbacks: {
+    ...sessionAuthConfig.callbacks,
+    async jwt(params) {
+      const token = await sessionAuthConfig.callbacks.jwt(params);
+      if (!token || params.user) return token;
+      const account = await prisma.user.findUnique({ where: { id: token.id as string }, select: { id: true, role: true, sessionVersion: true } });
+      // Every protected page, action and API checks current database state.
+      // Client session updates cannot change identity, role or revocation.
+      return isSessionCurrent({ id: token.id, role: token.role, sessionVersion: token.sessionVersion, signedInAt: token.signedInAt }, account) ? token : null;
+    },
+  },
 });

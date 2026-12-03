@@ -1,10 +1,9 @@
 import type { NextAuthConfig } from "next-auth";
 import type { UserRole } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
-import { isSessionCurrent, SESSION_MAX_AGE_SECONDS } from "@/lib/session-security";
+import { isSessionIdentityValid, SESSION_MAX_AGE_SECONDS } from "@/lib/session-security";
 
-// Request middleware validates sessions without loading the native password
-// verifier. Credentials are handled only by the server-side auth provider.
+// Request middleware checks signed claims for navigation. Server-side auth
+// additionally validates account state and revocation against the database.
 export const sessionAuthConfig = {
   session: { strategy: "jwt", maxAge: SESSION_MAX_AGE_SECONDS },
   pages: { signIn: "/login" },
@@ -18,10 +17,7 @@ export const sessionAuthConfig = {
         token.signedInAt = Date.now();
         return token;
       }
-      if (typeof token.id !== "string") return null;
-      const account = await prisma.user.findUnique({ where: { id: token.id }, select: { id: true, role: true, sessionVersion: true } });
-      // Never accept client session-update data as an authorization source.
-      return isSessionCurrent({ id: token.id, role: token.role, sessionVersion: token.sessionVersion, signedInAt: token.signedInAt }, account) ? token : null;
+      return isSessionIdentityValid({ id: token.id, role: token.role, sessionVersion: token.sessionVersion, signedInAt: token.signedInAt }) ? token : null;
     },
     session({ session, token }) {
       session.user.id = token.id as string;

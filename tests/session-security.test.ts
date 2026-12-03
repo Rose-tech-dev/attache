@@ -1,11 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isSessionCurrent, SESSION_MAX_AGE_SECONDS, safeRedirectPath } from "../src/lib/session-security";
+import { isSessionCurrent, isSessionIdentityValid, SESSION_MAX_AGE_SECONDS, safeRedirectPath } from "../src/lib/session-security";
 import { loginSchema } from "../src/lib/validation/auth";
 
 const now = Date.parse("2026-12-01T12:00:00Z");
 const user = { id: "user-1", role: "STUDENT", sessionVersion: 2 };
 const token = { id: "user-1", role: "STUDENT", sessionVersion: 2, signedInAt: now - 1000 };
+
+test("middleware recognizes valid signed identity claims for each supported role", () => {
+  for (const role of ["STUDENT", "INSTITUTION", "COMPANY"]) {
+    assert.equal(isSessionIdentityValid({ ...token, role }, now), true);
+  }
+});
+
+test("middleware rejects incomplete identities, unknown roles and invalid session versions", () => {
+  for (const identity of [{ ...token, id: "" }, { ...token, id: undefined }, { ...token, role: "ADMIN" }, { ...token, sessionVersion: -1 }, { ...token, sessionVersion: 1.5 }, { ...token, sessionVersion: "2" }]) {
+    assert.equal(isSessionIdentityValid(identity, now), false);
+  }
+});
+
+test("middleware rejects expired, future and missing absolute sign-in timestamps", () => {
+  for (const signedInAt of [now - SESSION_MAX_AGE_SECONDS * 1000, now + 1, undefined, NaN]) {
+    assert.equal(isSessionIdentityValid({ ...token, signedInAt }, now), false);
+  }
+});
 
 test("only a current session for the same existing account and role is accepted", () => {
   assert.equal(isSessionCurrent(token, user, now), true);
