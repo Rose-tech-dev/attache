@@ -4,8 +4,7 @@ import { verifySignInPassword } from "@/lib/password";
 import { prisma } from "@/lib/prisma";
 import { loginSchema } from "@/lib/validation/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import type { UserRole } from "@/generated/prisma/client";
-import { isSessionCurrent, SESSION_MAX_AGE_SECONDS } from "@/lib/session-security";
+import { sessionAuthConfig } from "@/lib/auth-session";
 
 class TooManyAttemptsError extends CredentialsSignin {
   code = "too_many_attempts";
@@ -16,8 +15,7 @@ class InvalidCredentialsError extends CredentialsSignin {
 }
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  session: { strategy: "jwt", maxAge: SESSION_MAX_AGE_SECONDS },
-  pages: { signIn: "/login" },
+  ...sessionAuthConfig,
   providers: [
     Credentials({
       credentials: {
@@ -51,24 +49,4 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       },
     }),
   ],
-  callbacks: {
-    async jwt({ token, user }) {
-      if (user) {
-        token.id = user.id as string;
-        token.role = user.role;
-        token.sessionVersion = user.sessionVersion;
-        token.signedInAt = Date.now();
-        return token;
-      }
-      if (typeof token.id !== "string") return null;
-      const account = await prisma.user.findUnique({ where: { id: token.id }, select: { id: true, role: true, sessionVersion: true } });
-      // Never accept client session-update data as an authorization source.
-      return isSessionCurrent({ id: token.id, role: token.role, sessionVersion: token.sessionVersion, signedInAt: token.signedInAt }, account) ? token : null;
-    },
-    session({ session, token }) {
-      session.user.id = token.id as string;
-      session.user.role = token.role as UserRole;
-      return session;
-    },
-  },
 });

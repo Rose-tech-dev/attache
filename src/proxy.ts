@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import NextAuth from "next-auth";
+import { sessionAuthConfig } from "@/lib/auth-session";
+
+const { auth } = NextAuth(sessionAuthConfig);
 
 const ROLE_PREFIXES = {
   STUDENT: "/student",
