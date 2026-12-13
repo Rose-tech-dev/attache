@@ -26,12 +26,16 @@ export async function confirmPlacementAction(_prevState: ActionState, formData: 
   }
   const data = parsed.data;
 
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx): Promise<
+    | { error: string }
+    | { fieldErrors: Record<string, string[]> }
+    | { studentId: string }
+  > => {
     const candidate = await tx.application.findUnique({
       where: { id: data.applicationId },
       select: { postingId: true },
     });
-    if (!candidate) return { error: "Application not found." } satisfies ActionState;
+    if (!candidate) return { error: "Application not found." };
 
     // Use the posting row as a shared lock for all placement confirmations
     // attached to it, making the duplicate check and insert one serialized unit.
@@ -41,19 +45,19 @@ export async function confirmPlacementAction(_prevState: ActionState, formData: 
       where: { id: data.applicationId },
       include: { student: true, posting: true },
     });
-    if (!application) return { error: "Application not found." } satisfies ActionState;
+    if (!application) return { error: "Application not found." };
     if (application.student.institutionId !== context.institutionId) {
-      return { error: "This student is not at your institution." } satisfies ActionState;
+      return { error: "This student is not at your institution." };
     }
     if (application.status !== "ACCEPTED") {
-      return { error: "Only accepted applications can be confirmed as placements." } satisfies ActionState;
+      return { error: "Only accepted applications can be confirmed as placements." };
     }
 
     const existingPlacement = await tx.placement.findFirst({
       where: { studentId: application.studentId, postingId: application.postingId },
     });
     if (existingPlacement) {
-      return { error: "This placement has already been confirmed." } satisfies ActionState;
+      return { error: "This placement has already been confirmed." };
     }
 
     const academicSupervisorId = data.academicSupervisorId || null;
@@ -62,7 +66,7 @@ export async function confirmPlacementAction(_prevState: ActionState, formData: 
         where: { id: academicSupervisorId, institutionId: context.institutionId, role: "INSTITUTION" },
       });
       if (!supervisor) {
-        return { fieldErrors: { academicSupervisorId: ["Select a valid staff member"] } } satisfies ActionState;
+        return { fieldErrors: { academicSupervisorId: ["Select a valid staff member"] } };
       }
     }
 
@@ -72,7 +76,7 @@ export async function confirmPlacementAction(_prevState: ActionState, formData: 
         where: { id: industrySupervisorId, companyId: application.posting.companyId, role: "COMPANY" },
       });
       if (!supervisor) {
-        return { fieldErrors: { industrySupervisorId: ["Select a valid company contact"] } } satisfies ActionState;
+        return { fieldErrors: { industrySupervisorId: ["Select a valid company contact"] } };
       }
     }
 
