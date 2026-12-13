@@ -26,54 +26,75 @@ export async function confirmPlacementAction(_prevState: ActionState, formData: 
   }
   const data = parsed.data;
 
-  const application = await prisma.application.findUnique({
-    where: { id: data.applicationId },
-    include: { student: true, posting: true },
-  });
-  if (!application) return { error: "Application not found." };
-  if (application.student.institutionId !== context.institutionId) {
-    return { error: "This student is not at your institution." };
-  }
-  if (application.status !== "ACCEPTED") {
-    return { error: "Only accepted applications can be confirmed as placements." };
-  }
-
-  const existingPlacement = await prisma.placement.findFirst({
-    where: { studentId: application.studentId, postingId: application.postingId },
-  });
-  if (existingPlacement) return { error: "This placement has already been confirmed." };
-
-  const academicSupervisorId = data.academicSupervisorId || null;
-  if (academicSupervisorId) {
-    const supervisor = await prisma.user.findFirst({
-      where: { id: academicSupervisorId, institutionId: context.institutionId, role: "INSTITUTION" },
+  const result = await prisma.$transaction(async (tx) => {
+    const candidate = await tx.application.findUnique({
+      where: { id: data.applicationId },
+      select: { postingId: true },
     });
-    if (!supervisor) return { fieldErrors: { academicSupervisorId: ["Select a valid staff member"] } };
-  }
+    if (!candidate) return { error: "Application not found." } satisfies ActionState;
 
-  const industrySupervisorId = data.industrySupervisorId || null;
-  if (industrySupervisorId) {
-    const supervisor = await prisma.user.findFirst({
-      where: { id: industrySupervisorId, companyId: application.posting.companyId, role: "COMPANY" },
+    // Use the posting row as a shared lock for all placement confirmations
+    // attached to it, making the duplicate check and insert one serialized unit.
+    await tx.$queryRaw`SELECT "id" FROM "Posting" WHERE "id" = ${candidate.postingId} FOR UPDATE`;
+
+    const application = await tx.application.findUnique({
+      where: { id: data.applicationId },
+      include: { student: true, posting: true },
     });
-    if (!supervisor) return { fieldErrors: { industrySupervisorId: ["Select a valid company contact"] } };
-  }
+    if (!application) return { error: "Application not found." } satisfies ActionState;
+    if (application.student.institutionId !== context.institutionId) {
+      return { error: "This student is not at your institution." } satisfies ActionState;
+    }
+    if (application.status !== "ACCEPTED") {
+      return { error: "Only accepted applications can be confirmed as placements." } satisfies ActionState;
+    }
 
-  await prisma.placement.create({
-    data: {
-      studentId: application.studentId,
-      companyId: application.posting.companyId,
-      postingId: application.postingId,
-      institutionId: context.institutionId,
-      startDate: data.startDate,
-      status: "ACTIVE",
-      academicSupervisorId,
-      industrySupervisorId,
-    },
+    const existingPlacement = await tx.placement.findFirst({
+      where: { studentId: application.studentId, postingId: application.postingId },
+    });
+    if (existingPlacement) {
+      return { error: "This placement has already been confirmed." } satisfies ActionState;
+    }
+
+    const academicSupervisorId = data.academicSupervisorId || null;
+    if (academicSupervisorId) {
+      const supervisor = await tx.user.findFirst({
+        where: { id: academicSupervisorId, institutionId: context.institutionId, role: "INSTITUTION" },
+      });
+      if (!supervisor) {
+        return { fieldErrors: { academicSupervisorId: ["Select a valid staff member"] } } satisfies ActionState;
+      }
+    }
+
+    const industrySupervisorId = data.industrySupervisorId || null;
+    if (industrySupervisorId) {
+      const supervisor = await tx.user.findFirst({
+        where: { id: industrySupervisorId, companyId: application.posting.companyId, role: "COMPANY" },
+      });
+      if (!supervisor) {
+        return { fieldErrors: { industrySupervisorId: ["Select a valid company contact"] } } satisfies ActionState;
+      }
+    }
+
+    await tx.placement.create({
+      data: {
+        studentId: application.studentId,
+        companyId: application.posting.companyId,
+        postingId: application.postingId,
+        institutionId: context.institutionId,
+        startDate: data.startDate,
+        status: "ACTIVE",
+        academicSupervisorId,
+        industrySupervisorId,
+      },
+    });
+    return { studentId: application.studentId };
   });
+  if ("error" in result) return { error: result.error };
+  if ("fieldErrors" in result) return { fieldErrors: result.fieldErrors };
 
   revalidatePath("/institution/students");
-  revalidatePath(`/institution/students/${application.studentId}`);
+  revalidatePath(`/institution/students/${result.studentId}`);
   return { success: "Placement confirmed." };
 }
 

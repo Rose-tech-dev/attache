@@ -8,11 +8,8 @@ async function checkDatabase() {
   try {
     await prisma.$queryRaw`SELECT 1`;
     return { ok: true as const };
-  } catch (error) {
-    return {
-      ok: false as const,
-      message: error instanceof Error ? error.message : "Unknown error",
-    };
+  } catch {
+    return { ok: false as const };
   }
 }
 
@@ -30,9 +27,7 @@ export default async function HealthPage() {
         </div>
         {!db.ok && (
           <p className="mt-2 text-sm text-red-600 dark:text-red-400">
-            {db.message}. Start Postgres with{" "}
-            <code className="rounded bg-gray-100 px-1 py-0.5 dark:bg-gray-800">docker compose up -d</code> and
-            run migrations.
+            Database connection failed. Please contact the administrator.
           </p>
         )}
       </div>

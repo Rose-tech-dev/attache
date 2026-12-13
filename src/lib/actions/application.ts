@@ -76,16 +76,51 @@ export async function updateApplicationStatusAction(
     return { fieldErrors: z.flattenError(parsed.error).fieldErrors };
   }
 
-  const application = await prisma.application.findFirst({
-    where: { id: applicationId, status: { not: "WITHDRAWN" }, posting: { companyId: context.companyId } },
-  });
-  if (!application) return { error: "Application not found." };
+  const result = await prisma.$transaction(async (tx) => {
+    const candidate = await tx.application.findFirst({
+      where: { id: applicationId, status: { not: "WITHDRAWN" }, posting: { companyId: context.companyId } },
+      select: { postingId: true },
+    });
+    if (!candidate) return { kind: "unavailable" as const };
 
-  const result = await prisma.application.updateMany({
-    where: { id: application.id, status: { not: "WITHDRAWN" }, posting: { companyId: context.companyId } },
-    data: { status: parsed.data.status },
+    // Serialize status changes for a posting so simultaneous acceptances cannot
+    // both consume the same remaining slot.
+    await tx.$queryRaw`SELECT "id" FROM "Posting" WHERE "id" = ${candidate.postingId} FOR UPDATE`;
+
+    const application = await tx.application.findFirst({
+      where: { id: applicationId, status: { not: "WITHDRAWN" }, posting: { companyId: context.companyId } },
+      select: { id: true, postingId: true, status: true },
+    });
+    if (!application) return { kind: "unavailable" as const };
+
+    if (parsed.data.status === "ACCEPTED" && application.status !== "ACCEPTED") {
+      const posting = await tx.posting.findUnique({
+        where: { id: application.postingId },
+        select: { slots: true },
+      });
+      if (!posting) return { kind: "unavailable" as const };
+
+      const acceptedCount = await tx.application.count({
+        where: { postingId: application.postingId, status: "ACCEPTED" },
+      });
+      if (acceptedCount >= posting.slots) return { kind: "full" as const };
+    }
+
+    const updated = await tx.application.updateMany({
+      where: {
+        id: application.id,
+        status: { not: "WITHDRAWN" },
+        posting: { companyId: context.companyId },
+      },
+      data: { status: parsed.data.status },
+    });
+    return updated.count ? { kind: "updated" as const } : { kind: "unavailable" as const };
   });
-  if (!result.count) return { error: "This application has been withdrawn or is no longer available." };
+
+  if (result.kind === "full") return { error: "All slots for this posting have been filled." };
+  if (result.kind === "unavailable") {
+    return { error: "This application has been withdrawn or is no longer available." };
+  }
 
   revalidatePath("/company/postings");
   return { success: "Application updated." };

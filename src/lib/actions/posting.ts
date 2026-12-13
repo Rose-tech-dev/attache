@@ -66,22 +66,38 @@ export async function updatePostingAction(_prevState: ActionState, formData: For
   }
   const data = parsed.data;
 
-  const result = await prisma.posting.updateMany({
-    where: { id: postingId, companyId: context.companyId },
-    data: {
-      title: data.title,
-      description: data.description,
-      type: data.type,
-      county: data.county,
-      durationWeeks: data.durationWeeks,
-      stipend: data.stipend ?? null,
-      slots: data.slots,
-      relevantFields: data.relevantFields,
-      applicationDeadline: data.applicationDeadline,
-    },
+  const result = await prisma.$transaction(async (tx) => {
+    const lockedPosting = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Posting"
+      WHERE "id" = ${postingId} AND "companyId" = ${context.companyId}
+      FOR UPDATE
+    `;
+    if (lockedPosting.length === 0) return { kind: "missing" as const };
+
+    const acceptedCount = await tx.application.count({
+      where: { postingId, status: "ACCEPTED" },
+    });
+    if (data.slots < acceptedCount) return { kind: "capacity" as const };
+
+    const updated = await tx.posting.updateMany({
+      where: { id: postingId, companyId: context.companyId },
+      data: {
+        title: data.title,
+        description: data.description,
+        type: data.type,
+        county: data.county,
+        durationWeeks: data.durationWeeks,
+        stipend: data.stipend ?? null,
+        slots: data.slots,
+        relevantFields: data.relevantFields,
+        applicationDeadline: data.applicationDeadline,
+      },
+    });
+    return updated.count ? { kind: "updated" as const } : { kind: "missing" as const };
   });
-  if (result.count === 0) {
-    return { error: "Posting not found." };
+  if (result.kind === "missing") return { error: "Posting not found." };
+  if (result.kind === "capacity") {
+    return { error: "Slots cannot be fewer than the number of accepted applicants." };
   }
 
   revalidatePath("/company/postings");
