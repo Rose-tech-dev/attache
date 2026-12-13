@@ -25,8 +25,6 @@ test("request middleware initializes when native addons are unavailable", () => 
 test("request middleware initializes without database configuration", () => {
   const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
     delete process.env.DATABASE_URL;
-    delete process.env.NETLIFY;
-    delete process.env.NETLIFY_DATABASE_URL;
     await import("./src/proxy.ts");
   `], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),

@@ -3,7 +3,7 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { MAX_UPLOAD_SIZE_BYTES } from "@/lib/constants";
 
-// Local development uses disk; deployed uploads use a private durable store.
+// Uploaded files stay on local disk outside the public web directory.
 export interface UploadResult {
   key: string;
 }
@@ -17,15 +17,6 @@ export interface UploadBackend {
 }
 
 async function getUploadBackend(): Promise<UploadBackend> {
-  if (process.env.UPLOAD_STORAGE === "netlify") {
-    const { getStore } = await import("@netlify/blobs");
-    const store = getStore({ name: "private-cv-uploads", consistency: "strong" });
-    return {
-      write: async (key, buffer) => { await store.set(key, new Uint8Array(buffer).buffer); },
-      read: async (key) => { const content = await store.get(key, { type: "arrayBuffer" }); return content === null ? null : Buffer.from(content); },
-      remove: async (key) => { await store.delete(key); },
-    };
-  }
   return {
     write: async (key, buffer) => {
       const target = resolveUploadPath(key);

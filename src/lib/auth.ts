@@ -11,6 +11,10 @@ class TooManyAttemptsError extends CredentialsSignin {
   code = "too_many_attempts";
 }
 
+class RateLimitStorageUnavailableError extends CredentialsSignin {
+  code = "rate_limit_unavailable";
+}
+
 class InvalidCredentialsError extends CredentialsSignin {
   code = "invalid_credentials";
 }
@@ -27,6 +31,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const ip = getClientIp(request.headers);
         const rateLimit = await checkRateLimit(`login:${ip}`, { limit: ip === "unattributed" ? 100 : 30, windowSeconds: 300 });
         if (!rateLimit.allowed) {
+          if (rateLimit.storageUnavailable) throw new RateLimitStorageUnavailableError();
           throw new TooManyAttemptsError();
         }
 
@@ -34,7 +39,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (!parsed.success) return null;
 
         const accountLimit = await checkRateLimit(`login-account:${parsed.data.email}`, { limit: 10, windowSeconds: 900 });
-        if (!accountLimit.allowed) throw new TooManyAttemptsError();
+        if (!accountLimit.allowed) {
+          if (accountLimit.storageUnavailable) throw new RateLimitStorageUnavailableError();
+          throw new TooManyAttemptsError();
+        }
 
         const user = await prisma.user.findUnique({
           where: { email: parsed.data.email },

@@ -5,6 +5,7 @@ export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
   retryAfterSeconds: number;
+  storageUnavailable?: boolean;
 }
 export type RateLimitOptions = { limit: number; windowSeconds: number };
 
@@ -19,7 +20,7 @@ export async function checkRateLimit(key: string, options: RateLimitOptions): Pr
   } catch {
     // A storage outage must not silently turn off password-guessing limits.
     console.error("Rate-limit storage unavailable; request denied.");
-    return { allowed: false, remaining: 0, retryAfterSeconds: 60 };
+    return { allowed: false, remaining: 0, retryAfterSeconds: 60, storageUnavailable: true };
   }
 }
 

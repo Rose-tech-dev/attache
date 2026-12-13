@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useMemo, useState } from "react";
+import { useActionState, useState } from "react";
 import { registerStudentAction, type ActionState } from "@/lib/actions/auth";
 import { Field, TextInput, Select, SubmitButton, FormError } from "@/components/form";
 import { PasswordInput } from "@/components/password-input";
@@ -17,13 +17,15 @@ export function StudentRegisterForm({
   courses: Course[];
 }) {
   const [state, formAction] = useActionState<ActionState, FormData>(registerStudentAction, undefined);
-  const [institutionId, setInstitutionId] = useState("");
+  const [institutionName, setInstitutionName] = useState("");
   const [detected, setDetected] = useState<{ name: string; verified: boolean } | null>(null);
   const [checkingDomain, setCheckingDomain] = useState(false);
 
-  const availableCourses = useMemo(
-    () => courses.filter((c) => c.institutionId === null || c.institutionId === institutionId),
-    [courses, institutionId]
+  const selectedInstitution = institutions.find(
+    (institution) => institution.name.toLowerCase() === institutionName.trim().toLowerCase()
+  );
+  const availableCourses = courses.filter(
+    (course) => course.institutionId === null || course.institutionId === selectedInstitution?.id
   );
 
   async function handleEmailBlur(email: string) {
@@ -34,7 +36,7 @@ export function StudentRegisterForm({
       if (!res.ok) return;
       const data = await res.json();
       if (data.matched && data.institution) {
-        setInstitutionId(data.institution.id);
+        setInstitutionName(data.institution.name);
         setDetected({ name: data.institution.name, verified: data.institution.verified });
       } else {
         setDetected(null);
@@ -65,7 +67,7 @@ export function StudentRegisterForm({
       )}
       {detected && (
         <p className="-mt-2 text-xs text-green-700 dark:text-green-400">
-          Detected {detected.name}{detected.verified ? "" : " (pending verification)"} — pre-selected below.
+          Detected {detected.name}{detected.verified ? "" : " (pending verification)"} — added below.
         </p>
       )}
 
@@ -77,24 +79,73 @@ export function StudentRegisterForm({
         <TextInput id="fullName" name="fullName" type="text" required autoComplete="name" />
       </Field>
 
-      <Field label="Institution" htmlFor="institutionId" errors={state?.fieldErrors?.institutionId}>
-        <Select
-          id="institutionId"
-          name="institutionId"
+      <Field
+        label="Institution"
+        htmlFor="institutionName"
+        errors={state?.fieldErrors?.institutionName}
+        hint="Choose a suggestion or type your institution's full name."
+      >
+        <TextInput
+          id="institutionName"
+          name="institutionName"
+          type="text"
+          list="institution-options"
           required
-          value={institutionId}
-          onChange={(e) => setInstitutionId(e.target.value)}
-        >
-          <option value="" disabled>
-            Select your institution
-          </option>
+          autoComplete="organization"
+          value={institutionName}
+          onChange={(event) => {
+            setInstitutionName(event.target.value);
+            if (detected && event.target.value.trim() !== detected.name) setDetected(null);
+          }}
+        />
+        <datalist id="institution-options">
           {institutions.map((institution) => (
-            <option key={institution.id} value={institution.id}>
-              {institution.name} ({institution.type})
-            </option>
+            <option key={institution.id} value={institution.name} />
           ))}
-        </Select>
+        </datalist>
       </Field>
+
+      {institutionName.trim() && !selectedInstitution && (
+        <>
+          <p className="-mt-2 text-xs text-gray-500 dark:text-gray-400">
+            This institution will be added for review. Provide the details you know.
+          </p>
+
+          <Field label="Institution type" htmlFor="institutionType" errors={state?.fieldErrors?.institutionType}>
+            <Select id="institutionType" name="institutionType" required defaultValue="">
+              <option value="" disabled>Select type</option>
+              <option value="UNIVERSITY">University</option>
+              <option value="TVET">TVET college</option>
+              <option value="COLLEGE">College</option>
+            </Select>
+          </Field>
+
+          <Field label="Institution county" htmlFor="institutionCounty" errors={state?.fieldErrors?.institutionCounty}>
+            <Select id="institutionCounty" name="institutionCounty" required defaultValue="">
+              <option value="" disabled>Select county</option>
+              {KENYAN_COUNTIES.map((county) => (
+                <option key={county} value={county}>{county}</option>
+              ))}
+            </Select>
+          </Field>
+
+          <Field
+            label="Institution contact person (optional)"
+            htmlFor="institutionContactPerson"
+            errors={state?.fieldErrors?.institutionContactPerson}
+          >
+            <TextInput id="institutionContactPerson" name="institutionContactPerson" type="text" autoComplete="off" />
+          </Field>
+
+          <Field
+            label="Institution contact email (optional)"
+            htmlFor="institutionContactEmail"
+            errors={state?.fieldErrors?.institutionContactEmail}
+          >
+            <TextInput id="institutionContactEmail" name="institutionContactEmail" type="email" autoComplete="off" />
+          </Field>
+        </>
+      )}
 
       <Field label="Course" htmlFor="courseId" errors={state?.fieldErrors?.courseId}>
         <Select id="courseId" name="courseId" required defaultValue="">

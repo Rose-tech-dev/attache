@@ -2,7 +2,7 @@
 
 **Student placements, shared supervision, and attachment records in one place.**
 
-[Open the live application](https://attache-rose-tech-dev.netlify.app) · [Project repository](https://github.com/Rose-tech-dev/attache)
+[Project repository](https://github.com/Rose-tech-dev/attache)
 
 ![Attaché landing page](docs/images/attache-desktop.png)
 
@@ -22,9 +22,9 @@ observations and grades. Students can preview the book before approval;
 writing unlocks after an approved attachment placement. Internships have
 placement tracking without an attachment logbook.
 
-The public deployment uses a separate database and private durable uploads.
-Local accounts, uploaded documents, and database backups are not part of this
-repository. New organizations can register before their students join.
+Attache currently runs locally. The PostgreSQL database, uploaded documents,
+and database backups stay on your computer and are not part of this repository.
+New organizations can register before their students join.
 
 ## Tech stack
 
@@ -34,14 +34,13 @@ repository. New organizations can register before their students join.
 - Auth.js (NextAuth v5), credentials provider, JWT sessions, RBAC
 - Zod v4 for server-side validation on every mutation
 - Argon2id password hashing (`@node-rs/argon2`)
-- Private file storage: local disk for development and Netlify Blobs when hosted
+- Private file storage: local disk outside the public web directory
 - npm
 
 ## Prerequisites
 
 - Node.js 24 LTS
-- Docker Desktop (for the bundled `docker-compose.yml` Postgres) **or** any
-  local PostgreSQL 14+ instance
+- PostgreSQL 16+ installed natively on Windows and running as a local service
 
 ## Setup
 
@@ -57,21 +56,30 @@ repository. New organizations can register before their students join.
    cp .env.example .env
    ```
 
-   `DATABASE_URL` already matches the credentials in `docker-compose.yml`, so
-   the default is fine for local dev. Generate a real `AUTH_SECRET` with:
+   Set `DATABASE_URL` to your local PostgreSQL database. For example:
+
+   ```env
+   DATABASE_URL="postgresql://attache:YOUR_LOCAL_PASSWORD@127.0.0.1:5432/attache?schema=public"
+   ```
+
+   Replace `YOUR_LOCAL_PASSWORD` with the password you set for the `attache`
+   database user. Use a URL-encoded password if it contains special characters.
+   Generate a real `AUTH_SECRET` with:
 
    ```bash
    npx auth secret
    ```
 
-3. Start Postgres:
+3. Create a local database user and database. In SQL Shell (`psql`) or pgAdmin,
+   connect as the PostgreSQL administrator and run these statements, replacing
+   the example password with your own local development password:
 
-   ```bash
-   docker compose up -d
+   ```sql
+   CREATE ROLE attache LOGIN PASSWORD 'YOUR_LOCAL_PASSWORD';
+   CREATE DATABASE attache OWNER attache;
    ```
 
-   (If you don't have Docker, point `DATABASE_URL` in `.env` at your own
-   local Postgres instance instead.)
+   Make sure the PostgreSQL Windows service is running before starting Attache.
 
 4. Run migrations and generate the Prisma client:
 
@@ -238,7 +246,6 @@ npm run db:generate
 ```
 prisma/                       Prisma schema, seed script, migrations
 prisma.config.ts               Prisma CLI config (datasource URL, seed command)
-docker-compose.yml              Local Postgres
 src/
   proxy.ts                     Route protection + per-request CSP nonce (Next 16's middleware replacement)
   app/
@@ -316,8 +323,8 @@ uploads/                       Local file storage for CVs (gitignored)
   header with a single validated client IP and direct access to the app is
   blocked. Without it, the network bucket is shared, while per-account
   limits still apply. See `.env.example` for supported header names.
-- Docker publishes PostgreSQL on `127.0.0.1` only. Keep the database private
-  in hosted environments and use separate production database credentials.
+- Keep local PostgreSQL bound to `127.0.0.1`. Hosted environments should use
+  managed PostgreSQL with separate production credentials.
 - Run `npm run audit:security` alongside the tests when updating packages.
   The `@prisma/config` override keeps its pinned Effect dependency on the
   patched 3.22.5 release; remove the override when upstream no longer pins
@@ -348,7 +355,7 @@ the CSP, verify it in an actual browser (or headless one), not just via curl.
 ## What's implemented, phase by phase
 
 - **Phase 0 — Foundation**: Next.js/TS/Tailwind scaffold, full Prisma schema,
-  Docker Compose Postgres, seed data, `/health` check, baseline headers.
+  local PostgreSQL setup, seed data, `/health` check, baseline headers.
 - **Phase 1 — Auth & profiles**: registration/login for all three roles,
   Argon2 hashing, JWT sessions, server-side RBAC, profile CRUD, CV upload,
   email-domain recognition and auto-verification.

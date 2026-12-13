@@ -71,21 +71,38 @@ export async function registerStudentAction(
     return { error: "An account with this email already exists." };
   }
 
-  const institution = await prisma.institution.findUnique({ where: { id: data.institutionId } });
-  if (!institution) {
-    return { fieldErrors: { institutionId: ["Select a valid institution"] } };
+  let institution = await prisma.institution.findFirst({
+    where: { name: { equals: data.institutionName, mode: "insensitive" } },
+  });
+  if (!institution && !data.institutionType) {
+    return { fieldErrors: { institutionType: ["Select an institution type"] } };
+  }
+  if (!institution && !data.institutionCounty) {
+    return { fieldErrors: { institutionCounty: ["Select the institution's county"] } };
   }
   const course = await prisma.course.findUnique({ where: { id: data.courseId } });
-  if (!course || (course.institutionId && course.institutionId !== institution.id)) {
+  if (!course || (course.institutionId && course.institutionId !== institution?.id)) {
     return { fieldErrors: { courseId: ["Select a valid course for this institution"] } };
   }
 
-  const domainMatch = await findInstitutionByEmailDomain(data.email);
-  const domainVerified = domainMatch?.id === institution.id;
+  const domainMatch = institution ? await findInstitutionByEmailDomain(data.email) : null;
+  const domainVerified = domainMatch?.id === institution?.id;
 
   const passwordHash = await hashPassword(data.password);
 
   await prisma.$transaction(async (tx) => {
+    const registeredInstitution = institution ?? (await tx.institution.create({
+      data: {
+        name: data.institutionName,
+        type: data.institutionType as "UNIVERSITY" | "TVET" | "COLLEGE",
+        verified: false,
+        county: data.institutionCounty as string,
+        contactPersonName: data.institutionContactPerson || "Pending confirmation",
+        contactEmail: data.institutionContactEmail || "",
+        emailDomains: [],
+      },
+    }));
+
     const user = await tx.user.create({
       data: { email: data.email, passwordHash, role: "STUDENT", domainVerified },
     });
@@ -93,7 +110,7 @@ export async function registerStudentAction(
       data: {
         userId: user.id,
         fullName: data.fullName,
-        institutionId: institution.id,
+        institutionId: registeredInstitution.id,
         courseId: course.id,
         yearOfStudy: data.yearOfStudy,
         county: data.county,
@@ -228,6 +245,9 @@ export async function loginAction(_prevState: ActionState, formData: FormData): 
   const ip = getClientIp(await headers());
   const rateLimit = await checkRateLimit(`login-action:${ip}`, { limit: ip === "unattributed" ? 100 : 30, windowSeconds: 300 });
   if (!rateLimit.allowed) {
+    if (rateLimit.storageUnavailable) {
+      return { error: "Sign-in is temporarily unavailable. Please try again later." };
+    }
     return { error: "Too many attempts. Please try again in a few minutes." };
   }
 
@@ -248,6 +268,9 @@ export async function loginAction(_prevState: ActionState, formData: FormData): 
     if (error instanceof AuthError) {
       if (error.type === "CredentialsSignin") {
         const code = (error as { code?: string }).code;
+        if (code === "rate_limit_unavailable") {
+          return { error: "Sign-in is temporarily unavailable. Please try again later." };
+        }
         if (code === "too_many_attempts") {
           return { error: "Too many attempts. Please try again in a few minutes." };
         }
